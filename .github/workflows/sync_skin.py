@@ -6,10 +6,9 @@ Channels:
   release - latest upstream commit that bumped the addon version + the fork patch
   stable  - the fork's own branch, rebuilt when its base version changes or forced
 
-The fork is a single commit on top of upstream. Its addon.xml/strings.po edits
-collide with upstream, so the patch is rebuilt with those two files reset to
-their pre-fork state (see build_patch), cherry-picked cleanly, then re-applied
-programmatically.
+The fork is a single commit on top of upstream. Its addon.xml changes are
+reapplied programmatically, so that file is reset to its pre-fork state before
+cherry-picking (see build_patch).
 
 The workflow prepares the checkouts and publishes the built channel directories;
 this script synchronizes one channel at a time.
@@ -33,7 +32,6 @@ CUSTOM_PROVIDER = "ch1re"
 FORK_MAJOR_OFFSET = 3
 
 ADDON_XML = "addon.xml"
-PO_PATH = "language/resource.language.en_gb/strings.po"
 
 VERSION_PATTERN = re.compile(r"(?P<base>\d+\.\d+\.\d+)(?:\.(?P<revision>\d+))?(?:-[A-Za-z0-9.-]+)?")
 
@@ -100,22 +98,6 @@ def update_addon(path, version):
             raise ValueError(f"Missing xbmc.gui import with version 5.17.0 or 5.18.0 in {path}")
         updated = updated.replace(newer_gui_import, gui_import)
     path.write_text(updated, encoding="utf-8")
-
-
-def po_contexts(text):
-    return set(re.findall(r'^msgctxt\s+"([^"]+)"', text, re.MULTILINE))
-
-
-def merge_appended_po(upstream, addition):
-    if not addition:
-        return upstream
-
-    duplicate_contexts = po_contexts(upstream) & po_contexts(addition)
-    if duplicate_contexts:
-        duplicates = ", ".join(sorted(duplicate_contexts))
-        raise ValueError(f"Duplicate strings.po contexts: {duplicates}")
-
-    return f"{upstream.rstrip()}\n\n{addition}\n"
 
 
 def write_package(source, destination):
@@ -226,20 +208,13 @@ def generated_branch_state(fork_dir, branch):
 
 
 def build_patch(fork_dir, stable_branch, scratch):
-    """Fork commit with addon.xml/strings.po reset to pre-fork state, so it
-    cherry-picks without conflicts. Returns (commit, appended_po)."""
+    """Prepare the fork commit with addon.xml reset to its pre-fork state."""
     custom_ref = f"refs/remotes/origin/{stable_branch}"
     parent_ref = f"{custom_ref}^"
-    fork_before_po = git_text(fork_dir, f"{parent_ref}:{PO_PATH}")
-    fork_after_po = git_text(fork_dir, f"{custom_ref}:{PO_PATH}")
-    if not fork_after_po.startswith(fork_before_po):
-        raise ValueError("Fork strings.po changes are not append-only")
-    po_addition = fork_after_po[len(fork_before_po):].strip("\n")
-
     patch_tree = worktree(fork_dir, scratch / "patch", custom_ref)
-    git(patch_tree, "restore", "--source", parent_ref, "--staged", "--worktree", "--", ADDON_XML, PO_PATH)
+    git(patch_tree, "restore", "--source", parent_ref, "--staged", "--worktree", "--", ADDON_XML)
     git(patch_tree, "commit", "--amend", "--no-edit")
-    return git(patch_tree, "rev-parse", "HEAD"), po_addition
+    return git(patch_tree, "rev-parse", "HEAD")
 
 
 def resolve_target_commit(fork_dir, channel):
@@ -281,15 +256,12 @@ def process_generated(fork_dir, stable_branch, scratch_dir, channel, force):
 
     source_version = addon_version_at(fork_dir, target_commit)
     target_version = next_version(source_version, current_version, published, suffix=suffix)
-    patch_commit, po_addition = build_patch(fork_dir, stable_branch, scratch)
+    patch_commit = build_patch(fork_dir, stable_branch, scratch)
 
     tree = worktree(fork_dir, scratch / "skin", target_commit)
     git(tree, "cherry-pick", patch_commit)
     update_addon(tree / ADDON_XML, target_version)
-    strings = tree / PO_PATH
-    merged = merge_appended_po(strings.read_text(encoding="utf-8"), po_addition)
-    strings.write_text(merged, encoding="utf-8")
-    git(tree, "add", "--", ADDON_XML, PO_PATH)
+    git(tree, "add", "--", ADDON_XML)
     git(tree, "commit", "--amend", "--no-edit")
 
     lease = f"--force-with-lease=refs/heads/{branch}:{current_commit}"
