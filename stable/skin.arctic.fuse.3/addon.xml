@@ -1,4 +1,4 @@
-<addon id="skin.arctic.fuse.3" name="Arctic Fuse 3" provider-name="jurialmunkey, ch1re" version="6.7.5.2-stable">
+<addon id="skin.arctic.fuse.3" name="Arctic Fuse 3" provider-name="jurialmunkey, ch1re" version="6.7.5.3-stable">
     <requires>
         <import addon="xbmc.gui" version="5.17.0" />
 
